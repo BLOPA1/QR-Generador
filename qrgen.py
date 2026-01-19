@@ -3,6 +3,8 @@ import locale
 import os
 import sys
 import tkinter as tk
+from pathlib import Path
+from urllib.parse import urlparse
 from configparser import ConfigParser
 from tkinter import filedialog, messagebox, ttk
 
@@ -26,7 +28,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "type_url": "URL / Website",
         "type_phone": "Phone",
         "type_whatsapp": "WhatsApp",
+        "type_image": "Image",
         "type_text": "Text",
+        "image_tools": "Image",
+        "image_choose": "Choose image…",
+        "image_hint": "Tip: for phones, use a public image URL (http/https). Local file paths only work on this PC.",
         "generate": "Generate QR",
         "save": "Save PNG…",
         "status_prompt": "Enter content and press Enter.",
@@ -37,6 +43,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "warn_invalid_url": "Enter a valid URL (example: https://example.com).",
         "warn_invalid_phone": "Enter a phone number (digits, optional +).",
         "warn_invalid_whatsapp": "Enter a WhatsApp number (digits, optional +).",
+        "warn_invalid_image": "Choose an image file or enter a valid image URL (http/https).",
         "err_generate": "Could not generate the QR.\n\nDetails: {error}",
         "save_title": "Save QR as PNG",
         "err_save": "Could not save the file.\n\nDetails: {error}",
@@ -68,7 +75,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "type_url": "URL / Web",
         "type_phone": "Teléfono",
         "type_whatsapp": "WhatsApp",
+        "type_image": "Imagen",
         "type_text": "Texto",
+        "image_tools": "Imagen",
+        "image_choose": "Elegir imagen…",
+        "image_hint": "Tip: para celulares, usá una URL pública de la imagen (http/https). Archivos locales solo funcionan en esta PC.",
         "generate": "Generar QR",
         "save": "Guardar PNG…",
         "status_prompt": "Ingresá el contenido y presioná Enter.",
@@ -79,6 +90,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "warn_invalid_url": "Ingresá una URL válida (ejemplo: https://ejemplo.com).",
         "warn_invalid_phone": "Ingresá un teléfono (dígitos, opcional +).",
         "warn_invalid_whatsapp": "Ingresá un número de WhatsApp (dígitos, opcional +).",
+        "warn_invalid_image": "Elegí un archivo de imagen o ingresá una URL válida (http/https).",
         "err_generate": "No se pudo generar el QR.\n\nDetalle: {error}",
         "save_title": "Guardar QR como PNG",
         "err_save": "No se pudo guardar el archivo.\n\nDetalle: {error}",
@@ -104,7 +116,19 @@ STRINGS: dict[str, dict[str, str]] = {
 }
 
 
-CONTENT_TYPE_KEYS: tuple[str, ...] = ("number", "url", "phone", "whatsapp", "text")
+CONTENT_TYPE_KEYS: tuple[str, ...] = ("number", "url", "phone", "whatsapp", "image", "text")
+
+
+def _path_to_file_uri(path: str) -> str:
+    return Path(path).resolve().as_uri()
+
+
+def _is_http_url(value: str) -> bool:
+    try:
+        parsed = urlparse(value)
+        return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    except Exception:
+        return False
 
 
 def _sanitize_filename_fragment(value: str, max_len: int = 40) -> str:
@@ -166,6 +190,31 @@ def build_qr_payload(raw: str, content_type: str) -> tuple[str | None, str]:
         if len(phone) < 6:
             return None, "warn_invalid_whatsapp"
         return f"https://wa.me/{phone}", ""
+
+    if content_type == "image":
+        # Para que "muestre" la imagen al escanear, el QR debe contener un link.
+        # - Recomendado: URL pública (http/https) a la imagen.
+        # - Alternativa: file://... (solo funciona en esta PC).
+        v = value
+
+        if v.lower().startswith("data:image/"):
+            # Algunos lectores aceptan data URI, pero no es universal.
+            return v, ""
+
+        if v.lower().startswith("file://"):
+            return v, ""
+
+        if os.path.exists(v):
+            try:
+                return _path_to_file_uri(v), ""
+            except Exception:
+                return None, "warn_invalid_image"
+
+        if not (v.lower().startswith("http://") or v.lower().startswith("https://")):
+            v = "https://" + v
+        if not _is_http_url(v):
+            return None, "warn_invalid_image"
+        return v, ""
 
     # text
     return value, ""
@@ -353,6 +402,8 @@ class QrGenApp:
         self._logo_custom_path: str | None = None
         self.logo_label_var = tk.StringVar(value=self.tr("footer_label_disabled"))
 
+        self._image_hint_var = tk.StringVar(value=self.tr("image_hint"))
+
         self._build_menu()
 
         container = tk.Frame(root, padx=14, pady=14)
@@ -389,8 +440,24 @@ class QrGenApp:
         self.btn_save = tk.Button(form, text=self.tr("save"), command=self.save_png, state="disabled")
         self.btn_save.grid(row=1, column=3, padx=(10, 0), pady=(4, 0))
 
+        # Herramientas para tipo Imagen (solo se muestran cuando corresponde)
+        self.image_row = tk.Frame(form)
+        self.image_row.grid(row=2, column=0, columnspan=4, sticky="we", pady=(10, 0))
+
+        self.image_tools_label = tk.Label(self.image_row, text=self.tr("image_tools"))
+        self.image_tools_label.grid(row=0, column=0, sticky="w")
+
+        self.btn_choose_image = tk.Button(self.image_row, text=self.tr("image_choose"), command=self.choose_image)
+        self.btn_choose_image.grid(row=0, column=1, sticky="w", padx=(10, 0))
+
+        self.image_hint_label = tk.Label(self.image_row, textvariable=self._image_hint_var, fg="#666")
+        self.image_hint_label.grid(row=0, column=2, sticky="w", padx=(10, 0))
+        self.image_row.grid_columnconfigure(2, weight=1)
+
+        self.image_row.grid_remove()
+
         logo_row = tk.Frame(form)
-        logo_row.grid(row=2, column=0, columnspan=4, sticky="we", pady=(10, 0))
+        logo_row.grid(row=3, column=0, columnspan=4, sticky="we", pady=(10, 0))
 
         self.chk_use_logo = tk.Checkbutton(
             logo_row,
@@ -437,6 +504,7 @@ class QrGenApp:
         self.entry.selection_range(0, tk.END)
 
         self._on_logo_toggle()
+        self._apply_type_ui()
 
     def _refresh_type_options(self) -> None:
         values = [
@@ -444,6 +512,7 @@ class QrGenApp:
             self.tr("type_url"),
             self.tr("type_phone"),
             self.tr("type_whatsapp"),
+            self.tr("type_image"),
             self.tr("type_text"),
         ]
         self.type_combo["values"] = values
@@ -458,6 +527,7 @@ class QrGenApp:
             "url": self.tr("type_url"),
             "phone": self.tr("type_phone"),
             "whatsapp": self.tr("type_whatsapp"),
+            "image": self.tr("type_image"),
             "text": self.tr("type_text"),
         }[key]
         self.content_type_display_var.set(label)
@@ -469,9 +539,17 @@ class QrGenApp:
             self.tr("type_url"): "url",
             self.tr("type_phone"): "phone",
             self.tr("type_whatsapp"): "whatsapp",
+            self.tr("type_image"): "image",
             self.tr("type_text"): "text",
         }
         self.content_type_key_var.set(mapping.get(v, "number"))
+        self._apply_type_ui()
+
+    def _apply_type_ui(self) -> None:
+        if (self.content_type_key_var.get() or "number") == "image":
+            self.image_row.grid()
+        else:
+            self.image_row.grid_remove()
 
     def tr(self, key: str, **kwargs: object) -> str:
         table = STRINGS.get(self.lang) or STRINGS["es"]
@@ -511,6 +589,10 @@ class QrGenApp:
         self.preview_frame.configure(text=self.tr("preview"))
         self.hint_label.configure(text=self.tr("tip"))
 
+        self.image_tools_label.configure(text=self.tr("image_tools"))
+        self.btn_choose_image.configure(text=self.tr("image_choose"))
+        self._image_hint_var.set(self.tr("image_hint"))
+
         self.chk_use_logo.configure(text=self.tr("footer_enabled"))
         self.btn_choose_logo.configure(text=self.tr("footer_choose"))
         self.btn_default_logo.configure(text=self.tr("footer_default"))
@@ -530,6 +612,27 @@ class QrGenApp:
         # Menú
         self._menubar.entryconfigure(1, label=self.tr("lang_menu"))
         self._refresh_type_options()
+        self._apply_type_ui()
+
+    def choose_image(self) -> None:
+        path = filedialog.askopenfilename(
+            title=self.tr("image_choose"),
+            filetypes=[
+                ("Imágenes", "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp"),
+                ("Todos los archivos", "*.*"),
+            ],
+        )
+        if not path:
+            return
+
+        try:
+            uri = _path_to_file_uri(path)
+        except Exception:
+            uri = path
+
+        self.code_var.set(uri)
+        self.entry.focus_set()
+        self.entry.selection_range(0, tk.END)
 
     def _on_logo_toggle(self) -> None:
         enabled = bool(self.use_logo_var.get())

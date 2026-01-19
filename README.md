@@ -1,11 +1,12 @@
 # QR Generator (Windows)
 
-Simple desktop app: enter content (number / URL / phone / WhatsApp / text) → generate the QR → save it as PNG.
+Simple desktop app: enter content (number / URL / phone / WhatsApp / image / text) → generate the QR → save it as PNG.
 
 ## Features
 
 * QR preview.
-* Supports QR codes for **numbers, URLs, phone numbers, WhatsApp, and plain text** (select the type in the app).
+* Supports QR codes for **numbers, URLs, phone numbers, WhatsApp, images, and plain text** (select the type in the app).
+   * Note: to “show an image” when scanning, the QR must contain a URL. Prefer a public `http/https` image URL. `file://...` works only on the same PC.
 * Option to **add a footer image** (optional) or **choose an image** at generation time.
 * Installer with **Spanish / English** language selection.
 

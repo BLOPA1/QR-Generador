@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+build/
+dist/
+*.spec
+
+# Inno Setup output
+installer/Output/
+
+# Windows noise
+Thumbs.db
+Desktop.ini
